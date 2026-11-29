@@ -124,7 +124,7 @@ def build_enriched_coach_students(
             known_emails = {(u.email or "").strip().lower() for u in all_students}
             changed_links = False
             for u in all_students:
-                if not (u.linked_coach_code or "").strip():
+                if (u.linked_coach_code or "").strip().upper() != clean_code:
                     u.linked_coach_code = clean_code
                     session.add(u)
                     changed_links = True
