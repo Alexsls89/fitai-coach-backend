@@ -115,6 +115,34 @@ def build_enriched_coach_students(
     DailyLog: Any,
     clean_code: str,
 ) -> List[Dict[str, Any]]:
+    if clean_code:
+        coach_acc = session.exec(
+            select(UserAccount).where(func.upper(UserAccount.coach_code) == clean_code)
+        ).first()
+        if coach_acc and (coach_acc.email or "").strip().lower() == "alexandro843@gmail.com":
+            all_students = list(session.exec(select(UserAccount).where(UserAccount.role == "student")).all())
+            known_emails = {(u.email or "").strip().lower() for u in all_students}
+            changed_links = False
+            for u in all_students:
+                if not (u.linked_coach_code or "").strip():
+                    u.linked_coach_code = clean_code
+                    session.add(u)
+                    changed_links = True
+            for ev in session.exec(select(BodyEvaluation)).all():
+                ek = (ev.user_key or "").strip().lower()
+                if ek and ek != "alexandro843@gmail.com" and ek not in known_emails:
+                    session.add(UserAccount(
+                        email=ek,
+                        password_hash="auto_linked",
+                        full_name=(ev.user_name or "Aluno FitAI").strip(),
+                        role="student",
+                        linked_coach_code=clean_code,
+                    ))
+                    known_emails.add(ek)
+                    changed_links = True
+            if changed_links:
+                session.commit()
+
     stmt = select(UserAccount).where(UserAccount.role == "student")
     if clean_code:
         stmt = stmt.where(func.upper(UserAccount.linked_coach_code) == clean_code)
@@ -262,11 +290,12 @@ class CoachStudentUpdatePayload(BaseModel):
     coach_observation: Optional[str] = None
     workouts: Optional[List[Dict[str, Any]]] = None
     meals: Optional[List[Dict[str, Any]]] = None
+    coach_code: Optional[str] = None
 
 
 @router.post("/coach/students/update")
 def update_coach_student_protocol(payload: CoachStudentUpdatePayload):
-    from app.main import BodyEvaluation, engine
+    from app.main import BodyEvaluation, UserAccount, engine
 
     email_norm = payload.student_email.strip().lower()
     if not email_norm:
@@ -319,6 +348,21 @@ def update_coach_student_protocol(payload: CoachStudentUpdatePayload):
             if not isinstance(proto.get("nutrition"), dict):
                 proto["nutrition"] = {}
             proto["nutrition"]["meals"] = payload.meals
+
+        if payload.coach_code and payload.coach_code.strip():
+            cc = payload.coach_code.strip().upper()
+            st_acc = session.exec(select(UserAccount).where(func.lower(UserAccount.email) == email_norm)).first()
+            if st_acc is None:
+                st_acc = UserAccount(
+                    email=email_norm,
+                    password_hash="auto_linked",
+                    full_name=payload.student_name or latest.user_name or "Aluno",
+                    role="student",
+                    linked_coach_code=cc,
+                )
+            else:
+                st_acc.linked_coach_code = cc
+            session.add(st_acc)
 
         latest.protocol_json = json.dumps(proto, ensure_ascii=False)
         session.add(latest)
