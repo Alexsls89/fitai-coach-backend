@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import json
 import re
+import traceback
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -90,11 +91,7 @@ def _extract_protocol_parts(proto: Dict[str, Any]) -> Dict[str, Any]:
                     })
             workouts_out.append({"code": code, "title": title, "exercises": exs_out})
 
-    raw_meals = (
-        nutrition_node.get("meals")
-        or proto.get("meals")
-        or []
-    )
+    raw_meals = nutrition_node.get("meals") or proto.get("meals") or []
     meals_out: List[Dict[str, Any]] = []
     if isinstance(raw_meals, list):
         for idx, m in enumerate(raw_meals):
@@ -129,145 +126,159 @@ def build_enriched_coach_students(
     DailyLog: Any,
     clean_code: str,
 ) -> List[Dict[str, Any]]:
-    if clean_code:
-        coach_acc = session.exec(
-            select(UserAccount).where(func.upper(UserAccount.coach_code) == clean_code)
-        ).first()
-        if coach_acc and (coach_acc.email or "").strip().lower() == "alexandro843@gmail.com":
-            all_students = list(session.exec(select(UserAccount).where(UserAccount.role == "student")).all())
-            known_emails = {(u.email or "").strip().lower() for u in all_students}
-            changed_links = False
-            for u in all_students:
-                if (u.linked_coach_code or "").strip().upper() != clean_code:
-                    u.linked_coach_code = clean_code
-                    session.add(u)
-                    changed_links = True
-            for ev in session.exec(select(BodyEvaluation)).all():
-                ek = (ev.user_key or "").strip().lower()
-                if ek and ek != "alexandro843@gmail.com" and ek not in known_emails:
-                    session.add(UserAccount(
-                        email=ek,
-                        password_hash="auto_linked",
-                        full_name=(ev.user_name or "Aluno FitAI").strip(),
-                        role="student",
-                        linked_coach_code=clean_code,
-                    ))
-                    known_emails.add(ek)
-                    changed_links = True
-            if changed_links:
-                session.commit()
+    try:
+        target_code = (clean_code or "").strip().upper()
+        if not target_code:
+            alex_coach = session.exec(
+                select(UserAccount).where(func.lower(UserAccount.email) == "alexandro843@gmail.com")
+            ).first()
+            if alex_coach and getattr(alex_coach, "coach_code", None):
+                target_code = str(alex_coach.coach_code).strip().upper()
 
-    stmt = select(UserAccount).where(UserAccount.role == "student")
-    if clean_code:
-        stmt = stmt.where(func.upper(UserAccount.linked_coach_code) == clean_code)
+        if target_code:
+            coach_acc = session.exec(
+                select(UserAccount).where(func.upper(UserAccount.coach_code) == target_code)
+            ).first()
+            if coach_acc and (coach_acc.email or "").strip().lower() == "alexandro843@gmail.com":
+                all_students = list(session.exec(select(UserAccount).where(UserAccount.role == "student")).all())
+                known_emails = {(u.email or "").strip().lower() for u in all_students}
+                changed_links = False
+                for u in all_students:
+                    if (u.linked_coach_code or "").strip().upper() != target_code:
+                        u.linked_coach_code = target_code
+                        session.add(u)
+                        changed_links = True
+                for ev in session.exec(select(BodyEvaluation)).all():
+                    ek = (ev.user_key or "").strip().lower()
+                    if ek and ek != "alexandro843@gmail.com" and ek not in known_emails:
+                        session.add(UserAccount(
+                            email=ek,
+                            password_hash="auto_linked",
+                            full_name=(ev.user_name or "Aluno FitAI").strip(),
+                            role="student",
+                            linked_coach_code=target_code,
+                        ))
+                        known_emails.add(ek)
+                        changed_links = True
+                if changed_links:
+                    session.commit()
 
-    linked_users = list(session.exec(stmt).all())
-    students_out: List[Dict[str, Any]] = []
-    now_utc = datetime.now(timezone.utc)
+        stmt = select(UserAccount).where(UserAccount.role == "student")
+        if target_code:
+            stmt = stmt.where(func.upper(UserAccount.linked_coach_code) == target_code)
 
-    for st_user in linked_users:
-        email_norm = (st_user.email or "").strip().lower()
-        if not email_norm:
-            continue
+        linked_users = list(session.exec(stmt).all())
+        students_out: List[Dict[str, Any]] = []
+        now_utc = datetime.now(timezone.utc)
 
-        evals = list(
-            session.exec(
-                select(BodyEvaluation)
-                .where(func.lower(BodyEvaluation.user_key) == email_norm)
-                .order_by(BodyEvaluation.created_at.desc())
-            ).all()
-        )
+        for st_user in linked_users:
+            email_norm = (st_user.email or "").strip().lower()
+            if not email_norm:
+                continue
 
-        logs = []
-        try:
-            date_col = getattr(DailyLog, "log_date", None) or getattr(DailyLog, "date", None)
-            q_logs = select(DailyLog).where(func.lower(DailyLog.user_email) == email_norm)
-            if date_col is not None:
-                q_logs = q_logs.order_by(date_col.desc())
-            logs = list(session.exec(q_logs).all())
-        except Exception:
+            evals = list(
+                session.exec(
+                    select(BodyEvaluation)
+                    .where(func.lower(BodyEvaluation.user_key) == email_norm)
+                    .order_by(BodyEvaluation.created_at.desc())
+                ).all()
+            )
+
             logs = []
-
-        latest = evals[0] if evals else None
-        oldest = evals[-1] if evals else None
-
-        proto_dict: Dict[str, Any] = {}
-        if latest and getattr(latest, "protocol_json", None):
             try:
-                parsed = json.loads(latest.protocol_json)
-                if isinstance(parsed, dict):
-                    proto_dict = parsed
+                log_email_col = getattr(DailyLog, "user_email", None)
+                if log_email_col is not None:
+                    logs = list(
+                        session.exec(
+                            select(DailyLog).where(func.lower(log_email_col) == email_norm)
+                        ).all()
+                    )
             except Exception:
-                proto_dict = {}
+                logs = []
 
-        extracted = _extract_protocol_parts(proto_dict)
-        for ev in evals:
-            try:
-                ep = json.loads(getattr(ev, "protocol_json", None) or "{}")
-            except Exception:
-                ep = {}
-            if isinstance(ep, dict):
-                ex = _extract_protocol_parts(ep)
-                extracted["workouts"] = extracted["workouts"] or ex["workouts"]
-                extracted["meals"] = extracted["meals"] or ex["meals"]
-                extracted["comparative_summary"] = extracted["comparative_summary"] or ex["comparative_summary"]
-                extracted["training_strategy"] = extracted["training_strategy"] or ex["training_strategy"]
-                extracted["nutrition_strategy"] = extracted["nutrition_strategy"] or ex["nutrition_strategy"]
-                extracted["coach_observation"] = extracted["coach_observation"] or ex["coach_observation"]
+            latest = evals[0] if evals else None
+            oldest = evals[-1] if evals else None
 
-        score_val = next((int(ev.shape_score) for ev in evals if getattr(ev, "shape_score", 0)), 0)
-        current_w = _parse_float(getattr(latest, "weight_kg", 0.0), 0.0)
-        initial_w = _parse_float(getattr(oldest, "weight_kg", current_w), current_w)
-        bf_val = _parse_float(getattr(latest, "bf_percent", 0.0), 0.0)
+            proto_dict: Dict[str, Any] = {}
+            if latest and getattr(latest, "protocol_json", None):
+                try:
+                    parsed = json.loads(latest.protocol_json)
+                    if isinstance(parsed, dict):
+                        proto_dict = parsed
+                except Exception:
+                    proto_dict = {}
 
-        evolution_pts: List[Dict[str, Any]] = []
-        history_lines: List[str] = []
-        for ev in reversed(evals):
-            ev_dt = _to_utc(getattr(ev, "created_at", None))
-            lbl = ev_dt.strftime("%d/%m") if ev_dt else "Atual"
-            w_pt = _parse_float(getattr(ev, "weight_kg", 0.0), 0.0)
-            bf_pt = _parse_float(getattr(ev, "bf_percent", 0.0), 0.0)
-            if w_pt > 0:
-                evolution_pts.append({"label": lbl, "weight_kg": round(w_pt, 1), "bf_percent": round(bf_pt, 1)})
-            history_lines.append(f"{lbl} - Peso {w_pt:.1f}kg | BF {bf_pt:.1f}% | Score {getattr(ev, 'shape_score', 0)}")
+            extracted = _extract_protocol_parts(proto_dict)
+            for ev in evals:
+                try:
+                    ep = json.loads(getattr(ev, "protocol_json", None) or "{}")
+                except Exception:
+                    ep = {}
+                if isinstance(ep, dict):
+                    ex = _extract_protocol_parts(ep)
+                    extracted["workouts"] = extracted["workouts"] or ex["workouts"]
+                    extracted["meals"] = extracted["meals"] or ex["meals"]
+                    extracted["comparative_summary"] = extracted["comparative_summary"] or ex["comparative_summary"]
+                    extracted["training_strategy"] = extracted["training_strategy"] or ex["training_strategy"]
+                    extracted["nutrition_strategy"] = extracted["nutrition_strategy"] or ex["nutrition_strategy"]
+                    extracted["coach_observation"] = extracted["coach_observation"] or ex["coach_observation"]
 
-        ref_dt = _to_utc(getattr(latest, "created_at", None)) or _to_utc(getattr(st_user, "created_at", None)) or now_utc
-        days_inactive = max(0, (now_utc - ref_dt).days)
-        completed_workouts = sum(1 for lg in logs if bool(getattr(lg, "workout_completed", False)))
-        consistency = min(100, int((completed_workouts / max(1, len(logs))) * 100)) if logs else (100 if evals else 0)
+            score_val = next((int(ev.shape_score) for ev in evals if getattr(ev, "shape_score", None)), 0)
+            current_w = _parse_float(getattr(latest, "weight_kg", 0.0), 0.0)
+            initial_w = _parse_float(getattr(oldest, "weight_kg", current_w), current_w)
+            bf_val = _parse_float(getattr(latest, "bf_percent", 0.0), 0.0)
 
-        students_out.append({
-            "id": email_norm,
-            "email": email_norm,
-            "name": st_user.full_name or (latest.user_name if latest else "Aluno"),
-            "coach_code": st_user.linked_coach_code or clean_code,
-            "goal": getattr(latest, "goal", None) or "Hipertrofia & Definicao",
-            "level": getattr(latest, "level", None) or "Intermediario",
-            "days_per_week": _parse_int(getattr(latest, "days_per_week", 4), 4),
-            "initial_weight_kg": round(initial_w, 1),
-            "weight_kg": round(current_w, 1),
-            "bf_percent": round(bf_val, 1),
-            "shape_score": score_val,
-            "consistency_percent": consistency,
-            "days_inactive": days_inactive,
-            "comparative_summary": extracted["comparative_summary"],
-            "training_strategy": extracted["training_strategy"],
-            "nutrition_strategy": extracted["nutrition_strategy"],
-            "coach_observation": extracted["coach_observation"],
-            "workouts": extracted["workouts"],
-            "meals": extracted["meals"],
-            "evolution": evolution_pts,
-            "history_log": history_lines,
-            "user_key": email_norm,
-            "user_name": st_user.full_name or "Aluno",
-            "latest_weight_kg": round(current_w, 1),
-            "latest_bf_percent": f"{bf_val:.1f}%" if latest else "",
-            "latest_shape_score": score_val,
-            "last_evaluation_at": ref_dt.isoformat(),
-            "evaluations_count": len(evals),
-        })
+            evolution_pts: List[Dict[str, Any]] = []
+            history_lines: List[str] = []
+            for ev in reversed(evals):
+                ev_dt = _to_utc(getattr(ev, "created_at", None))
+                lbl = ev_dt.strftime("%d/%m") if ev_dt else "Atual"
+                w_pt = _parse_float(getattr(ev, "weight_kg", 0.0), 0.0)
+                bf_pt = _parse_float(getattr(ev, "bf_percent", 0.0), 0.0)
+                if w_pt > 0:
+                    evolution_pts.append({"label": lbl, "weight_kg": round(w_pt, 1), "bf_percent": round(bf_pt, 1)})
+                history_lines.append(f"{lbl} - Peso {w_pt:.1f}kg | BF {bf_pt:.1f}% | Score {getattr(ev, 'shape_score', 0) or 0}")
 
-    return students_out
+            ref_dt = _to_utc(getattr(latest, "created_at", None)) or _to_utc(getattr(st_user, "created_at", None)) or now_utc
+            days_inactive = max(0, (now_utc - ref_dt).days)
+            completed_workouts = sum(1 for lg in logs if bool(getattr(lg, "workout_completed", False)))
+            consistency = min(100, int((completed_workouts / max(1, len(logs))) * 100)) if logs else (100 if evals else 0)
+
+            students_out.append({
+                "id": email_norm,
+                "email": email_norm,
+                "name": st_user.full_name or (latest.user_name if latest else "Aluno"),
+                "coach_code": st_user.linked_coach_code or target_code,
+                "goal": getattr(latest, "goal", None) or "Hipertrofia & Definicao",
+                "level": getattr(latest, "level", None) or "Intermediario",
+                "days_per_week": _parse_int(getattr(latest, "days_per_week", 4), 4),
+                "initial_weight_kg": round(initial_w, 1),
+                "weight_kg": round(current_w, 1),
+                "bf_percent": round(bf_val, 1),
+                "shape_score": score_val,
+                "consistency_percent": consistency,
+                "days_inactive": days_inactive,
+                "comparative_summary": extracted["comparative_summary"],
+                "training_strategy": extracted["training_strategy"],
+                "nutrition_strategy": extracted["nutrition_strategy"],
+                "coach_observation": extracted["coach_observation"],
+                "workouts": extracted["workouts"],
+                "meals": extracted["meals"],
+                "evolution": evolution_pts,
+                "history_log": history_lines,
+                "user_key": email_norm,
+                "user_name": st_user.full_name or "Aluno",
+                "latest_weight_kg": round(current_w, 1),
+                "latest_bf_percent": f"{bf_val:.1f}%" if latest else "",
+                "latest_shape_score": score_val,
+                "last_evaluation_at": ref_dt.isoformat(),
+                "evaluations_count": len(evals),
+            })
+
+        return students_out
+    except Exception as exc:
+        print("COACH_SYNC_ERROR:", traceback.format_exc())
+        return [{"user_key": "debug_error", "name": str(exc), "workouts": [], "meals": []}]
 
 
 class CoachStudentUpdatePayload(BaseModel):
