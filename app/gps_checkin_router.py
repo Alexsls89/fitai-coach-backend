@@ -307,3 +307,58 @@ def list_verified_checkins(student_email: str = Query(default="")):
                 for r in rows
             ]
         }
+
+
+class StudentPresence(SQLModel, table=True):
+    __tablename__ = "student_presence"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    student_email: str = Field(index=True, unique=True)
+    last_seen_at: str = Field(default="")
+
+
+init_gps_tables()
+
+
+class PingPresencePayload(BaseModel):
+    user_email: str
+    last_seen_at: Optional[str] = None
+
+
+def touch_student_presence(email: str, timestamp_iso: Optional[str] = None) -> str:
+    clean = _norm_email(email)
+    if not clean:
+        return ""
+    ts = (timestamp_iso or "").strip() or _now_iso()
+    with Session(_gps_engine) as session:
+        row = session.exec(
+            select(StudentPresence).where(StudentPresence.student_email == clean)
+        ).first()
+        if row is None:
+            row = StudentPresence(student_email=clean, last_seen_at=ts)
+        else:
+            row.last_seen_at = ts
+        session.add(row)
+        session.commit()
+    return ts
+
+
+@router.post("/ping")
+def ping_student_presence(payload: PingPresencePayload):
+    clean = _norm_email(payload.user_email)
+    if not clean:
+        return {"ok": False}
+    ts = touch_student_presence(clean, payload.last_seen_at)
+    return {"ok": True, "student_email": clean, "last_seen_at": ts}
+
+
+@router.get("/presence")
+def get_student_presence(student_email: str = Query(default="")):
+    clean = _norm_email(student_email)
+    if not clean:
+        return {"last_seen_at": None}
+    with Session(_gps_engine) as session:
+        row = session.exec(
+            select(StudentPresence).where(StudentPresence.student_email == clean)
+        ).first()
+        return {"last_seen_at": row.last_seen_at if row else None}
