@@ -278,9 +278,7 @@ def build_enriched_coach_students(
         return students_out
     except Exception as exc:
         print("COACH_SYNC_ERROR:", traceback.format_exc())
-        return [{"user_key": "debug_error", "name": str(exc), "workouts": [], "meals": []}]
-
-
+        return _apply_realtime_presence([{"user_key": "debug_error", "name": str(exc), "workouts": [], "meals": []}])
 class CoachStudentUpdatePayload(BaseModel):
     student_email: str
     student_name: Optional[str] = None

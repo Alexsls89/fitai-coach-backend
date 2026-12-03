@@ -1,3 +1,4 @@
+from sqlalchemy import text
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -315,50 +316,110 @@ class StudentPresence(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     student_email: str = Field(index=True, unique=True)
     last_seen_at: str = Field(default="")
+    last_workout_at: Optional[str] = Field(default=None)
 
 
-init_gps_tables()
+def _ensure_presence_columns() -> None:
+    SQLModel.metadata.create_all(_gps_engine)
+    try:
+        with _gps_engine.begin() as conn:
+            conn.execute(text("ALTER TABLE student_presence ADD COLUMN IF NOT EXISTS last_workout_at VARCHAR"))
+    except Exception:
+        try:
+            with _gps_engine.begin() as conn:
+                conn.execute(text("ALTER TABLE student_presence ADD COLUMN last_workout_at VARCHAR"))
+        except Exception:
+            pass
+
+
+_ensure_presence_columns()
 
 
 class PingPresencePayload(BaseModel):
     user_email: str
-    last_seen_at: Optional[str] = None
 
 
-def touch_student_presence(email: str, timestamp_iso: Optional[str] = None) -> str:
-    clean = _norm_email(email)
+class WorkoutCompletedPayload(BaseModel):
+    user_email: str
+    completed_at: Optional[str] = None
+
+
+def _parse_dt_safe(val: Optional[str]) -> Optional[datetime]:
+    if not val:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(val).strip().replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+@router.post("/ping")
+def ping_app_access(payload: PingPresencePayload):
+    """Registra apenas abertura do app (para dieta/avaliacao), sem zerar inatividade de treino."""
+    clean = _norm_email(payload.user_email)
     if not clean:
-        return ""
-    ts = (timestamp_iso or "").strip() or _now_iso()
+        return {"ok": False}
+    now = _now_iso()
     with Session(_gps_engine) as session:
         row = session.exec(
             select(StudentPresence).where(StudentPresence.student_email == clean)
         ).first()
         if row is None:
-            row = StudentPresence(student_email=clean, last_seen_at=ts)
+            row = StudentPresence(student_email=clean, last_seen_at=now)
         else:
-            row.last_seen_at = ts
+            row.last_seen_at = now
         session.add(row)
         session.commit()
-    return ts
+    return {"ok": True, "student_email": clean, "last_seen_at": now}
 
 
-@router.post("/ping")
-def ping_student_presence(payload: PingPresencePayload):
+@router.post("/workout-completed")
+def record_workout_completed(payload: WorkoutCompletedPayload):
+    """Registra treino realmente concluido pelo aluno e zera o contador de inatividade."""
     clean = _norm_email(payload.user_email)
     if not clean:
         return {"ok": False}
-    ts = touch_student_presence(clean, payload.last_seen_at)
-    return {"ok": True, "student_email": clean, "last_seen_at": ts}
+    incoming_dt = _parse_dt_safe(payload.completed_at) or datetime.now(timezone.utc)
+    ts_iso = incoming_dt.isoformat()
+
+    with Session(_gps_engine) as session:
+        row = session.exec(
+            select(StudentPresence).where(StudentPresence.student_email == clean)
+        ).first()
+        if row is None:
+            row = StudentPresence(
+                student_email=clean,
+                last_seen_at=_now_iso(),
+                last_workout_at=ts_iso,
+            )
+        else:
+            prev_dt = _parse_dt_safe(row.last_workout_at)
+            if prev_dt is None or incoming_dt > prev_dt:
+                row.last_workout_at = ts_iso
+            if not row.last_seen_at:
+                row.last_seen_at = _now_iso()
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return {
+            "ok": True,
+            "student_email": clean,
+            "last_workout_at": row.last_workout_at,
+            "last_seen_at": row.last_seen_at,
+        }
 
 
 @router.get("/presence")
 def get_student_presence(student_email: str = Query(default="")):
     clean = _norm_email(student_email)
     if not clean:
-        return {"last_seen_at": None}
+        return {"last_seen_at": None, "last_workout_at": None}
     with Session(_gps_engine) as session:
         row = session.exec(
             select(StudentPresence).where(StudentPresence.student_email == clean)
         ).first()
-        return {"last_seen_at": row.last_seen_at if row else None}
+        return {
+            "last_seen_at": row.last_seen_at if row else None,
+            "last_workout_at": row.last_workout_at if row else None,
+        }
