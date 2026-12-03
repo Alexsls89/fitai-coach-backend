@@ -1,3 +1,5 @@
+from app.gps_checkin_router import router as gps_checkin_router
+from app.api.routes import timeline
 from app.routers import coach_sync
 import asyncio
 import hashlib
@@ -136,6 +138,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="FIT AI & COACH PERFORMANCE LAB API", lifespan=lifespan)
+app.include_router(gps_checkin_router)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -1103,3 +1107,5 @@ REGRAS OBRIGATÓRIAS:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 app.include_router(macro_recalculation.router)
 app.include_router(coach_sync.router)
+
+app.include_router(timeline.router)
