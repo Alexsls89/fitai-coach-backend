@@ -119,6 +119,36 @@ def _extract_protocol_parts(proto: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+
+def _fetch_presence_map(emails: set[str]) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    if not emails:
+        return result
+    try:
+        from sqlmodel import Session, select
+        from app.gps_checkin_router import StudentPresence, _gps_engine, _parse_dt_safe
+
+        with Session(_gps_engine) as g_session:
+            rows = list(g_session.exec(select(StudentPresence)).all())
+            for r in rows:
+                em = (getattr(r, "student_email", "") or "").strip().lower()
+                if em not in emails:
+                    continue
+                lw_raw = getattr(r, "last_workout_at", None)
+                ls_raw = getattr(r, "last_seen_at", None)
+                lw_dt = _parse_dt_safe(lw_raw) if lw_raw else None
+                ls_dt = _parse_dt_safe(ls_raw) if ls_raw else None
+                result[em] = {
+                    "last_workout_at": lw_raw,
+                    "last_seen_at": ls_raw,
+                    "last_workout_dt": lw_dt,
+                    "last_seen_dt": ls_dt,
+                }
+    except Exception:
+        pass
+    return result
+
+
 def build_enriched_coach_students(
     session: Session,
     UserAccount: Any,
@@ -130,7 +160,7 @@ def build_enriched_coach_students(
         target_code = (clean_code or "").strip().upper()
         if not target_code:
             alex_coach = session.exec(
-                select(UserAccount).where(func.lower(UserAccount.email) == "alexandro843@gmail.com")
+                select(UserAccount).where(func.lower(UserAccount.email) == "alexsandro843@gmail.com")
             ).first()
             if alex_coach and getattr(alex_coach, "coach_code", None):
                 target_code = str(alex_coach.coach_code).strip().upper()
@@ -139,7 +169,7 @@ def build_enriched_coach_students(
             coach_acc = session.exec(
                 select(UserAccount).where(func.upper(UserAccount.coach_code) == target_code)
             ).first()
-            if coach_acc and (coach_acc.email or "").strip().lower() == "alexandro843@gmail.com":
+            if coach_acc and (coach_acc.email or "").strip().lower() == "alexsandro843@gmail.com":
                 all_students = list(session.exec(select(UserAccount).where(UserAccount.role == "student")).all())
                 known_emails = {(u.email or "").strip().lower() for u in all_students}
                 changed_links = False
@@ -150,7 +180,7 @@ def build_enriched_coach_students(
                         changed_links = True
                 for ev in session.exec(select(BodyEvaluation)).all():
                     ek = (ev.user_key or "").strip().lower()
-                    if ek and ek != "alexandro843@gmail.com" and ek not in known_emails:
+                    if ek and ek != "alexsandro843@gmail.com" and ek not in known_emails:
                         session.add(UserAccount(
                             email=ek,
                             password_hash="auto_linked",
@@ -168,6 +198,7 @@ def build_enriched_coach_students(
             stmt = stmt.where(func.upper(UserAccount.linked_coach_code) == target_code)
 
         linked_users = list(session.exec(stmt).all())
+        presence_map = _fetch_presence_map({(u.email or '').strip().lower() for u in linked_users if getattr(u, 'email', None)})
         students_out: List[Dict[str, Any]] = []
         now_utc = datetime.now(timezone.utc)
 
@@ -239,10 +270,35 @@ def build_enriched_coach_students(
                     evolution_pts.append({"label": lbl, "weight_kg": round(w_pt, 1), "bf_percent": round(bf_pt, 1)})
                 history_lines.append(f"{lbl} - Peso {w_pt:.1f}kg | BF {bf_pt:.1f}% | Score {getattr(ev, 'shape_score', 0) or 0}")
 
-            ref_dt = _to_utc(getattr(latest, "created_at", None)) or _to_utc(getattr(st_user, "created_at", None)) or now_utc
+            presence_info = presence_map.get(email_norm, {})
+            completed_log_items = []
+            latest_log_dt = None
+            for lg in logs:
+                lg_upd = _to_utc(getattr(lg, "updated_at", None))
+                if lg_upd and (latest_log_dt is None or lg_upd > latest_log_dt):
+                    latest_log_dt = lg_upd
+                if bool(getattr(lg, "workout_completed", False)):
+                    completed_log_items.append({
+                        "date": getattr(lg, "log_date", "") or "",
+                        "workout_code": getattr(lg, "workout_code", "") or "Treino concluido",
+                        "completed": True,
+                    })
+
+            candidate_dts = [
+                _to_utc(getattr(latest, "created_at", None)),
+                latest_log_dt,
+                _to_utc(presence_info.get("last_workout_dt")),
+                _to_utc(presence_info.get("last_seen_dt")),
+                _to_utc(getattr(st_user, "created_at", None)),
+            ]
+            valid_dts = [dt for dt in candidate_dts if dt is not None]
+            ref_dt = max(valid_dts) if valid_dts else now_utc
             days_inactive = max(0, (now_utc - ref_dt).days)
-            completed_workouts = sum(1 for lg in logs if bool(getattr(lg, "workout_completed", False)))
-            consistency = min(100, int((completed_workouts / max(1, len(logs))) * 100)) if logs else (100 if evals else 0)
+            completed_workouts = len(completed_log_items) + (1 if presence_info.get("last_workout_dt") and not completed_log_items else 0)
+            consistency = min(100, int((completed_workouts / max(1, len(logs))) * 100)) if logs else (100 if (evals or completed_workouts > 0) else 0)
+            merged_workouts = list(extracted["workouts"] or [])
+            if completed_log_items:
+                merged_workouts.append({"completed_logs": completed_log_items})
 
             students_out.append({
                 "id": email_norm,
@@ -262,7 +318,7 @@ def build_enriched_coach_students(
                 "training_strategy": extracted["training_strategy"],
                 "nutrition_strategy": extracted["nutrition_strategy"],
                 "coach_observation": extracted["coach_observation"],
-                "workouts": extracted["workouts"],
+                "workouts": merged_workouts,
                 "meals": extracted["meals"],
                 "evolution": evolution_pts,
                 "history_log": history_lines,

@@ -1,3 +1,4 @@
+from app.routers import alimentos as alimentos_router_mod
 from app.gps_checkin_router import router as gps_checkin_router
 from app.api.routes import timeline
 from app.routers import coach_sync
@@ -31,6 +32,7 @@ except Exception:
 
 # IMPORT DIRETO - sem varredura maluca de arquivo
 import importlib.util
+from app.routes.whatsapp import router as whatsapp_router
 
 # vision_service - está em app/schemas/services/
 _vision_path = Path(__file__).resolve().parent / "schemas" / "services" / "vision_service.py"
@@ -127,7 +129,8 @@ class DailyLog(SQLModel, table=True):
 
 
 def _create_db_tables() -> None:
-    SQLModel.metadata.create_all(engine)
+    from app.models.alimento import Alimento  # noqa: F401
+SQLModel.metadata.create_all(engine)
 
 
 @asynccontextmanager
@@ -765,6 +768,67 @@ def save_daily_log(payload: DailyLogPayload):
         }
 
 
+
+
+class DailyNutritionAiPayload(BaseModel):
+    user_email: str = ""
+    date: str = ""
+    target_kcal: int = 0
+    target_protein_g: int = 0
+    target_carbs_g: int = 0
+    target_fat_g: int = 0
+    target_water_ml: int = 2500
+    consumed_kcal: int = 0
+    consumed_protein_g: int = 0
+    consumed_carbs_g: int = 0
+    consumed_fat_g: int = 0
+    water_ml: int = 0
+    entries: list[dict] = []
+
+
+@app.post("/api/nutrition/analyze-day")
+async def analyze_nutrition_day_ai(payload: DailyNutritionAiPayload):
+    from app.schemas.services.vision_service import _execute_multimodal_with_fresh_clients
+
+    diff_kcal = payload.consumed_kcal - payload.target_kcal if payload.target_kcal > 0 else 0
+    status_hint = (
+        "superavit" if (payload.target_kcal > 0 and diff_kcal > 50)
+        else ("no_alvo" if (payload.target_kcal > 0 and abs(diff_kcal) <= 50) else "deficit")
+    )
+
+    prompt = (
+        "Voc? ? um nutricionista e coach esportivo de alta performance. "
+        "Analise os dados reais do dia do aluno e responda EXCLUSIVAMENTE em JSON v?lido "
+        'com as chaves: "status_label", "advice", "next_step". '
+        "N?o use mensagens prontas gen?ricas; baseie-se nos n?meros e itens reais abaixo.\n"
+        f"Meta di?ria: {payload.target_kcal} kcal | P {payload.target_protein_g}g | "
+        f"C {payload.target_carbs_g}g | G {payload.target_fat_g}g | ?gua meta: {payload.target_water_ml} ml.\n"
+        f"Consumido at? agora: {payload.consumed_kcal} kcal | P {payload.consumed_protein_g}g | "
+        f"C {payload.consumed_carbs_g}g | G {payload.consumed_fat_g}g | ?gua hoje: {payload.water_ml} ml.\n"
+        f"Diferen?a vs meta: {diff_kcal:+d} kcal (indicador: {status_hint}).\n"
+        f"Itens lan?ados hoje: {json.dumps(payload.entries, ensure_ascii=False)}"
+    )
+
+    try:
+        raw_ai = _execute_multimodal_with_fresh_clients(images=[], prompt=prompt)
+        parsed = _extract_json_dict(raw_ai)
+        status_label = str(parsed.get("status_label") or "").strip()
+        advice = str(parsed.get("advice") or "").strip()
+        next_step = str(parsed.get("next_step") or "").strip()
+        if not advice and raw_ai:
+            advice = raw_ai.strip()[:320]
+        if not status_label:
+            status_label = "Super?vit" if diff_kcal > 50 else "D?ficit"
+        combined_advice = f"{advice} {next_step}".strip()
+        return {
+            "source": "gemini_ai",
+            "status_label": status_label,
+            "advice": combined_advice,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha na IA nutricional: {exc}")
+
+
 # ==============================================================================
 # ROTAS DE IA MULTIMODAL (SHAPE 360°, TREINO E LEITURA REAL DE PRATO)
 # ==============================================================================
@@ -1109,3 +1173,6 @@ app.include_router(macro_recalculation.router)
 app.include_router(coach_sync.router)
 
 app.include_router(timeline.router)
+
+app.include_router(whatsapp_router)
+app.include_router(alimentos_router_mod.router)
