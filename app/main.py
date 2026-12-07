@@ -1172,6 +1172,11 @@ REGRAS OBRIGATÓRIAS:
 app.include_router(macro_recalculation.router)
 app.include_router(coach_sync.router)
 
+@app.post("/coach/students/update")
+def direct_update_coach_student_protocol(payload: coach_sync.CoachStudentUpdatePayload):
+    return coach_sync.update_coach_student_protocol(payload)
+
+
 app.include_router(timeline.router)
 
 app.include_router(whatsapp_router)
