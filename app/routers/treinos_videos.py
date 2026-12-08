@@ -189,6 +189,8 @@ def buscar_videos_treino(
 
     if not videos:
         videos = _search_via_public_fallback(refined_query, limit=limit)
+        if not videos and refined_query != raw_q:
+            videos = _search_via_public_fallback(f"{raw_q} execucao", limit=limit)
         source = "youtube_fallback"
 
     payload = {
@@ -198,5 +200,12 @@ def buscar_videos_treino(
         "cached": False,
         "videos": videos,
     }
-    _VIDEO_CACHE[cache_key] = (now, payload)
+    if not videos:
+        payload["debug_reason"] = (
+            "youtube_api_key_missing_or_empty_results"
+            if not api_key
+            else "youtube_api_returned_empty"
+        )
+    else:
+        _VIDEO_CACHE[cache_key] = (now, payload)
     return payload
