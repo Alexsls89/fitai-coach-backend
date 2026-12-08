@@ -939,8 +939,26 @@ async def analyze_body_360(request: Request):
     ).strip()
     uses_mounjaro = str(form.get("uses_mounjaro") or "").lower() in ("true", "1", "sim")
     mounjaro_dose = str(form.get("mounjaro_dose") or "").strip() or None
+    coach_code = str(form.get("coach_code") or form.get("linked_coach_code") or "").strip().upper() or None
 
     with Session(engine) as session:
+        if coach_code:
+            st_acc = session.exec(
+                select(UserAccount).where(func.lower(UserAccount.email) == user_key)
+            ).first()
+            if st_acc is None:
+                st_acc = UserAccount(
+                    email=user_key,
+                    password_hash="auto_linked",
+                    full_name=user_name or "Aluno FitAI",
+                    role="student",
+                    linked_coach_code=coach_code,
+                )
+            else:
+                st_acc.linked_coach_code = coach_code
+            session.add(st_acc)
+            session.commit()
+
         stmt = (
             select(BodyEvaluation)
             .where(BodyEvaluation.user_key == user_key)
