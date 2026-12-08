@@ -10,3 +10,5 @@ __all__ = [
     "NutritionLog",
     "MarketplaceSession",
 ]
+from app.models.macro_adjustment import MacroRouteAdjustment  # noqa: F401
+from .alimento import Alimento, AlimentoCreate
