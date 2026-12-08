@@ -135,23 +135,72 @@ def _search_via_youtube_api(query_text: str, api_key: str, limit: int = 8) -> Li
 
 def _search_via_public_fallback(query_text: str, limit: int = 8) -> List[Dict[str, str]]:
     encoded = urllib.parse.quote_plus(query_text)
-    html = _http_get_text(f"https://www.youtube.com/results?search_query={encoded}")
-    if not html:
-        return []
 
+    # 1) Tenta APIs JSON publicas compativeis com YouTube (Piped / Invidious)
+    piped_mirrors = [
+        f"https://pipedapi.kavin.rocks/search?q={encoded}&filter=videos",
+        f"https://pipedapi.adminforge.de/search?q={encoded}&filter=videos",
+    ]
+    for mirror_url in piped_mirrors:
+        data = _http_get_json(mirror_url, timeout_sec=6.0)
+        items = data.get("items") if isinstance(data, dict) else None
+        if isinstance(items, list) and items:
+            results: List[Dict[str, str]] = []
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                raw_url = str(it.get("url") or "")
+                m_vid = re.search(r"(?:v=|/watch\?v=|youtu\.be/)([a-zA-Z0-9_-]{11})", raw_url)
+                vid = m_vid.group(1) if m_vid else ""
+                if not vid:
+                    continue
+                dur_sec = it.get("duration")
+                dur_str = ""
+                if isinstance(dur_sec, int) and dur_sec > 0:
+                    dur_str = f"{dur_sec // 60}:{dur_sec % 60:02d}"
+                results.append({
+                    "video_id": vid,
+                    "titulo": str(it.get("title") or f"{query_text} (YouTube)").strip(),
+                    "canal": str(it.get("uploaderName") or "YouTube").strip(),
+                    "thumbnail_url": str(it.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg").strip(),
+                    "duracao": dur_str,
+                })
+                if len(results) >= limit:
+                    break
+            if results:
+                return results
+
+    # 2) Fallback secundario via HTML publico do YouTube
+    urls = [
+        f"https://www.youtube.com/results?search_query={encoded}&hl=pt-BR&gl=BR",
+        f"https://m.youtube.com/results?search_query={encoded}&hl=pt-BR&gl=BR",
+    ]
     found_ids: List[str] = []
-    for m in re.finditer(r'"videoId":"([a-zA-Z0-9_-]{11})"', html):
-        vid = m.group(1)
-        if vid not in found_ids:
-            found_ids.append(vid)
-        if len(found_ids) >= max(limit, 8):
+    titles_by_id: Dict[str, str] = {}
+
+    for u in urls:
+        html = _http_get_text(u, timeout_sec=8.0)
+        if not html:
+            continue
+        for m in re.finditer(r'"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"', html):
+            vid = m.group(1)
+            if vid not in found_ids:
+                found_ids.append(vid)
+            if vid not in titles_by_id:
+                snippet_window = html[m.end() : m.end() + 400]
+                t_match = re.search(r'"title"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"([^"]+)"', snippet_window)
+                if t_match:
+                    titles_by_id[vid] = t_match.group(1)
+            if len(found_ids) >= max(limit, 8):
+                break
+        if found_ids:
             break
 
-    results: List[Dict[str, str]] = []
+    results = []
     for vid in found_ids[:limit]:
         results.append({
             "video_id": vid,
-            "titulo": f"{query_text} (YouTube)",
+            "titulo": titles_by_id.get(vid) or f"{query_text} (YouTube)",
             "canal": "YouTube",
             "thumbnail_url": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
             "duracao": "",
