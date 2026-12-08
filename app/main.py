@@ -1,7 +1,7 @@
 from app.routers import alimentos as alimentos_router_mod
 from app.gps_checkin_router import router as gps_checkin_router
 from app.api.routes import timeline
-from app.routers import coach_sync
+from app.routers import coach_sync, treinos_videos
 import asyncio
 import hashlib
 import json
@@ -1189,6 +1189,7 @@ REGRAS OBRIGATÓRIAS:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 app.include_router(macro_recalculation.router)
 app.include_router(coach_sync.router)
+app.include_router(treinos_videos.router)
 
 @app.post("/coach/students/update")
 def direct_update_coach_student_protocol(payload: coach_sync.CoachStudentUpdatePayload):
