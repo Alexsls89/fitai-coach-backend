@@ -993,9 +993,9 @@ async def analyze_body_360(request: Request):
             "- Treinos A, B e C são sempre sessões em dias diferentes, nunca no mesmo dia.\n"
             "- Todo exercício deve incluir 'coach_note' (técnico) e 'student_explanation' (simples e claro sobre o que vai trabalhar e por que está ali).\n"
             '- "urgency_alert": {"has_alert": false, "level": "none", "message": ""}\n'
-            '- "v_taper_analysis": "Análise técnica da proporção ombro x cintura e densidade muscular."\n'
-            '- "training_strategy": "Resumo estratégico da periodização de treino gerada."\n'
-            '- "nutrition_strategy": "Resumo estratégico do plano alimentar e distribuição de macros."\n'
+            '- "v_taper_analysis": "An?lise objetiva em 1 frase curta (m?x 15 palavras) da propor??o ombro x cintura."\n'
+            '- "training_strategy": "Resumo objetivo em 1 frase curta (m?x 15 palavras) da periodiza??o gerada."\n'
+            '- "nutrition_strategy": "Resumo objetivo em 1 frase curta (m?x 15 palavras) da estrat?gia alimentar e macros."\n'
         )
         if combined_history:
             prompt += (

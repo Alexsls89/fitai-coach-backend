@@ -53,7 +53,7 @@ def _get_httpx_client() -> httpx.Client:
     transport = httpx.HTTPTransport(http2=False, retries=2)
     return httpx.Client(
         transport=transport,
-        timeout=httpx.Timeout(55.0, connect=15.0, read=55.0, write=20.0),
+        timeout=httpx.Timeout(95.0, connect=15.0, read=95.0, write=20.0),
         follow_redirects=True,
         limits=httpx.Limits(
             max_connections=1,
