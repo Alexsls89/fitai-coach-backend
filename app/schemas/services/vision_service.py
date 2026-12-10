@@ -352,17 +352,13 @@ def _execute_multimodal_with_fresh_clients(
                             contents=[*images, prompt],
                             config=types.GenerateContentConfig(
                                 response_mime_type="application/json",
-                                thinking_config=types.ThinkingConfig(thinking_budget=0),
                             ),
                         )
                     except APIError as cfg_exc:
-                        if getattr(cfg_exc, "code", None) == 400 and "thinking" in str(cfg_exc).lower():
+                        if getattr(cfg_exc, "code", None) == 400:
                             response = client.models.generate_content(
                                 model=model_id,
                                 contents=[*images, prompt],
-                                config=types.GenerateContentConfig(
-                                    response_mime_type="application/json",
-                                ),
                             )
                         else:
                             raise
