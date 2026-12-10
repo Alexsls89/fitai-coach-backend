@@ -287,28 +287,48 @@ def list_verified_checkins(student_email: str = Query(default="")):
     if not email:
         return {"checkins": []}
     with Session(_gps_engine) as session:
-        rows = session.exec(
-            select(GpsVerifiedCheckin)
-            .where(GpsVerifiedCheckin.student_email == email)
-            .order_by(GpsVerifiedCheckin.id.desc())
-            .limit(50)
-        ).all()
-        return {
-            "checkins": [
-                {
-                    "id": r.id,
-                    "timestamp": r.timestamp,
-                    "student_email": r.student_email,
-                    "gym_name": r.gym_name,
-                    "distance_m": r.distance_m,
-                    "lat": r.lat,
-                    "lng": r.lng,
-                    "verified": r.verified,
-                }
-                for r in rows
-            ]
-        }
+        rows = list(
+            session.exec(
+                select(GpsVerifiedCheckin)
+                .where(GpsVerifiedCheckin.student_email == email)
+                .order_by(GpsVerifiedCheckin.id.desc())
+                .limit(50)
+            ).all()
+        )
+        items = [
+            {
+                "id": r.id,
+                "timestamp": r.timestamp,
+                "student_email": r.student_email,
+                "gym_name": r.gym_name,
+                "distance_m": r.distance_m,
+                "lat": r.lat,
+                "lng": r.lng,
+                "verified": r.verified,
+            }
+            for r in rows
+        ]
 
+        presence = session.exec(
+            select(StudentPresence).where(StudentPresence.student_email == email)
+        ).first()
+        if presence and presence.last_workout_at:
+            lw_day = str(presence.last_workout_at)[:10]
+            already_listed = any(str(it.get("timestamp", ""))[:10] == lw_day for it in items)
+            if not already_listed:
+                items.insert(0, {
+                    "id": 0,
+                    "timestamp": presence.last_workout_at,
+                    "student_email": email,
+                    "gym_name": "Treino Concluído no App",
+                    "distance_m": 0,
+                    "lat": 0.0,
+                    "lng": 0.0,
+                    "verified": True,
+                })
+
+        items.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
+        return {"checkins": items}
 
 class StudentPresence(SQLModel, table=True):
     __tablename__ = "student_presence"
@@ -376,12 +396,13 @@ def ping_app_access(payload: PingPresencePayload):
 
 @router.post("/workout-completed")
 def record_workout_completed(payload: WorkoutCompletedPayload):
-    """Registra treino realmente concluido pelo aluno e zera o contador de inatividade."""
+    """Registra treino realmente concluido pelo aluno, grava no historico e zera inatividade."""
     clean = _norm_email(payload.user_email)
     if not clean:
         return {"ok": False}
     incoming_dt = _parse_dt_safe(payload.completed_at) or datetime.now(timezone.utc)
     ts_iso = incoming_dt.isoformat()
+    day_prefix = ts_iso[:10]
 
     with Session(_gps_engine) as session:
         row = session.exec(
@@ -400,6 +421,25 @@ def record_workout_completed(payload: WorkoutCompletedPayload):
             if not row.last_seen_at:
                 row.last_seen_at = _now_iso()
         session.add(row)
+
+        existing_day_checkin = session.exec(
+            select(GpsVerifiedCheckin)
+            .where(GpsVerifiedCheckin.student_email == clean)
+            .where(GpsVerifiedCheckin.timestamp.startswith(day_prefix))
+        ).first()
+        if existing_day_checkin is None:
+            session.add(
+                GpsVerifiedCheckin(
+                    student_email=clean,
+                    gym_name="Treino Concluído no App",
+                    distance_m=0,
+                    lat=0.0,
+                    lng=0.0,
+                    verified=True,
+                    timestamp=ts_iso,
+                )
+            )
+
         session.commit()
         session.refresh(row)
         return {
@@ -408,7 +448,6 @@ def record_workout_completed(payload: WorkoutCompletedPayload):
             "last_workout_at": row.last_workout_at,
             "last_seen_at": row.last_seen_at,
         }
-
 
 @router.get("/presence")
 def get_student_presence(student_email: str = Query(default="")):
