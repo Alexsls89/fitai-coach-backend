@@ -56,7 +56,7 @@ def _get_httpx_client() -> httpx.Client:
     transport = httpx.HTTPTransport(http2=False, retries=2)
     return httpx.Client(
         transport=transport,
-        timeout=httpx.Timeout(120.0, connect=30.0, read=120.0, write=30.0),
+        timeout=httpx.Timeout(55.0, connect=15.0, read=55.0, write=20.0),
         follow_redirects=True,
         limits=httpx.Limits(
             max_connections=1,
@@ -99,7 +99,7 @@ def _is_invalid_api_key_error(error_text: str) -> bool:
     )
 
 
-def _prepare_image(image_bytes: bytes, max_size: tuple[int, int] = (1024, 1024)) -> Image.Image:
+def _prepare_image(image_bytes: bytes, max_size: tuple[int, int] = (768, 768)) -> Image.Image:
     try:
         img = Image.open(BytesIO(image_bytes))
         if img.mode != "RGB":
@@ -348,10 +348,26 @@ def _execute_multimodal_with_fresh_clients(
                         f"[FitAI Vision] Chave {key_idx}/{len(api_keys)} ({masked_key}) | "
                         f"Chamando {model_id} (v1beta)..."
                     )
-                    response = client.models.generate_content(
-                        model=model_id,
-                        contents=[*images, prompt],
-                    )
+                    try:
+                        response = client.models.generate_content(
+                            model=model_id,
+                            contents=[*images, prompt],
+                            config=types.GenerateContentConfig(
+                                response_mime_type="application/json",
+                                thinking_config=types.ThinkingConfig(thinking_budget=0),
+                            ),
+                        )
+                    except APIError as cfg_exc:
+                        if getattr(cfg_exc, "code", None) == 400 and "thinking" in str(cfg_exc).lower():
+                            response = client.models.generate_content(
+                                model=model_id,
+                                contents=[*images, prompt],
+                                config=types.GenerateContentConfig(
+                                    response_mime_type="application/json",
+                                ),
+                            )
+                        else:
+                            raise
                     text = (getattr(response, "text", None) or "").strip()
                     if text:
                         print(f"✅ Sucesso com {model_id} (Chave {key_idx}/{len(api_keys)})!")

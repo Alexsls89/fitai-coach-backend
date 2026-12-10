@@ -467,7 +467,7 @@ def _format_history_lines(records: list[BodyEvaluation]) -> str:
         lines.append(
             f"- Data {date_str} | Peso: {rec.weight_kg:.1f}kg | BF: {rec.bf_percent} | "
             f"Massa Magra: {rec.lean_mass_kg} | Massa Gorda: {rec.fat_mass_kg} | "
-            f"Score: {rec.shape_score}/100 | Notas: [{scores_txt}] | Parecer: {rec.comparative_summary}"
+            f"Score: {rec.shape_score}/100 | Notas: [{scores_txt}] | Parecer: {(rec.comparative_summary or '')[:180]}"
         )
     return "\n".join(lines)
 
@@ -966,7 +966,7 @@ async def analyze_body_360(request: Request):
             select(BodyEvaluation)
             .where(BodyEvaluation.user_key == user_key)
             .order_by(BodyEvaluation.created_at.desc())
-            .limit(5)
+            .limit(2)
         )
         past_records = list(reversed(session.exec(stmt).all()))
 
