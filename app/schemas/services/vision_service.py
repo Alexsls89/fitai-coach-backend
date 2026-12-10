@@ -22,10 +22,7 @@ for noisy_logger in ("tenacity", "httpx", "httpcore", "google_genai"):
 logger = logging.getLogger("fitai.vision")
 
 PREFERRED_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-3.5-flash",
-    "gemini-3.6-flash",
-    "gemini-3.7-flash",
+    "gemini-2.5-flash",
     "gemini-flash-latest",
 ]
 
@@ -247,7 +244,8 @@ def _build_body_prompt(
         "(Quadríceps, Posterior de Coxa / Femoral, Glúteos e Panturrilhas), atribuindo nota real de 1 a 10 "
         "(notas >= 8 indicam ponto forte; notas <= 7 indicam foco de hipertrofia).\n\n"
         "REGRA OBRIGATÓRIA DE SAÍDA:\n"
-        "- PROIBIDO gerar tabelas Markdown (`| Coluna |`).\n"
+        "- SEJA OBJETIVO E DIRETO: textos curtos (maximo 12 palavras em `summary`/`details` e maximo 15 palavras em `coach_note`/`student_explanation`) para resposta rapida.
+- PROIBIDO gerar tabelas Markdown (`| Coluna |`).\n"
         "- Retorne APENAS um objeto JSON válido (sem blocos ```json e sem texto fora do JSON) seguindo EXATAMENTE esta estrutura:\n"
         "{\n"
         '  "shape_score": 87,\n'
