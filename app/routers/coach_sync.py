@@ -402,20 +402,27 @@ def update_coach_student_protocol(payload: CoachStudentUpdatePayload):
                 proto["nutrition"] = {}
             proto["nutrition"]["meals"] = payload.meals
 
-        if payload.coach_code and payload.coach_code.strip():
-            cc = payload.coach_code.strip().upper()
-            st_acc = session.exec(select(UserAccount).where(func.lower(UserAccount.email) == email_norm)).first()
-            if st_acc is None:
-                st_acc = UserAccount(
-                    email=email_norm,
-                    password_hash="auto_linked",
-                    full_name=payload.student_name or latest.user_name or "Aluno",
-                    role="student",
-                    linked_coach_code=cc,
-                )
+        if "coach_code" in payload.model_fields_set:
+            raw_cc = (payload.coach_code or "").strip().upper()
+            st_acc = session.exec(
+                select(UserAccount).where(func.lower(UserAccount.email) == email_norm)
+            ).first()
+            if not raw_cc:
+                if st_acc is not None:
+                    st_acc.linked_coach_code = None
+                    session.add(st_acc)
             else:
-                st_acc.linked_coach_code = cc
-            session.add(st_acc)
+                if st_acc is None:
+                    st_acc = UserAccount(
+                        email=email_norm,
+                        password_hash="auto_linked",
+                        full_name=payload.student_name or latest.user_name or "Aluno",
+                        role="student",
+                        linked_coach_code=raw_cc,
+                    )
+                else:
+                    st_acc.linked_coach_code = raw_cc
+                session.add(st_acc)
 
         latest.protocol_json = json.dumps(proto, ensure_ascii=False)
         session.add(latest)

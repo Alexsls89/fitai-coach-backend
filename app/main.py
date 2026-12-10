@@ -891,9 +891,12 @@ async def analyze_body_360(request: Request):
     pil_images = []
     for key, value in form.multi_items():
         if hasattr(value, "read"):
-            data = await value.read()
-            if data:
-                pil_images.append(vision_service._prepare_image(data))
+            try:
+                data = await value.read()
+                if data:
+                    pil_images.append(vision_service._prepare_image(data))
+            except Exception as img_exc:
+                print(f"[WARN] Falha ao preparar imagem do campo '{key}': {img_exc}")
 
     if not pil_images:
         raise HTTPException(
