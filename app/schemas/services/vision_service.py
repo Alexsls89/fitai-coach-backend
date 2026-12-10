@@ -319,6 +319,11 @@ def _build_body_prompt(
         '    "shopping_list": ["Peito de frango", "Ovos inteiros", "Aveia em flocos", "Batata doce", "Arroz integral", "Azeite extra virgem"]\n'
         "  }\n"
         "}\n"
+        "DIRETRIZES DE TREINO POR NÍVEL E OBJETIVO (VISÃO DO HEAD COACH):\n"
+        "- Calibre o treino de acordo com `Nível` e `Objetivo`:\n"
+        "  * INICIANTE: prioridade em adaptação neuromuscular, técnica limpa, exercícios básicos/estáveis e volume moderado com margem de segurança (RIR 2-3).\n"
+        "  * INTERMEDIÁRIO: foco em progressão de carga, boa combinação de multiarticulares e isolados, e divisão organizada sem misturar estímulos sem propósito (RIR 1-2).\n"
+        "  * AVANÇADO: foco em alta tensão mecânica, intensidade exigente e densidade de estímulo (especialmente quando `Objetivo` incluir Hipertrofia), abrindo com compostos pesados, priorizando músculos com nota <= 7 e mantendo cada dia com divisão clara e coerente (RIR 0-2 conforme o exercício).\n"
         f"Gere exatamente {days_per_week} divisões de treino em `workouts` (com 5 a 6 exercícios cada, priorizando os pontos fracos encontrados) e 4 a 5 refeições completas em `nutrition.meals`."
     )
 
