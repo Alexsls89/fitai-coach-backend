@@ -22,7 +22,7 @@ for noisy_logger in ("tenacity", "httpx", "httpcore", "google_genai"):
 logger = logging.getLogger("fitai.vision")
 
 PREFERRED_MODELS = [
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-flash-latest",
 ]
 
