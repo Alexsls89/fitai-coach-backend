@@ -1,3 +1,4 @@
+from sqlalchemy import func
 from app.routers import alimentos as alimentos_router_mod
 from app.gps_checkin_router import router as gps_checkin_router
 from app.api.routes import timeline
