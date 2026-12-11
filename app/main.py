@@ -886,155 +886,163 @@ async def generate_structured_evaluation(
 @app.post("/api/v1/body-vision/analyze")
 @app.post("/analyze-body-360")
 async def analyze_body_360(request: Request):
-    form = await request.form()
-
-    pil_images = []
-    for key, value in form.multi_items():
-        if hasattr(value, "read"):
-            try:
-                data = await value.read()
-                if data:
-                    pil_images.append(vision_service._prepare_image(data))
-            except Exception as img_exc:
-                print(f"[WARN] Falha ao preparar imagem do campo '{key}': {img_exc}")
-
-    if not pil_images:
-        raise HTTPException(
-            status_code=400,
-            detail="Nenhuma imagem válida foi recebida pelo servidor. Verifique o envio da foto.",
-        )
-
-    user_key = str(form.get("user_email") or form.get("user_id") or "").strip().lower()
-    if not user_key:
-        raise HTTPException(
-            status_code=400,
-            detail="E-mail do usuário obrigatório para salvar a avaliação.",
-        )
-    user_name = str(form.get("user_name") or "").strip()
-
-    raw_weight = form.get("weight_kg")
-    weight_kg = 0.0
-    if raw_weight not in (None, ""):
-        try:
-            weight_kg = float(str(raw_weight).replace(",", "."))
-        except (ValueError, TypeError):
-            weight_kg = 0.0
-
-    raw_height = form.get("height_cm")
-    height_cm = None
-    if raw_height not in (None, ""):
-        try:
-            height_cm = float(str(raw_height).replace(",", "."))
-        except (ValueError, TypeError):
-            height_cm = None
-
-    raw_days = form.get("days_per_week")
+    import traceback
     try:
-        days_per_week = int(raw_days) if raw_days not in (None, "") else 4
-    except (ValueError, TypeError):
-        days_per_week = 4
+        form = await request.form()
 
-    goal = str(form.get("goal") or "Hipertrofia e Definição")
-    level = str(form.get("level") or "Intermediário")
-    restrictions = str(form.get("restrictions") or "Nenhuma restrição informada")
-    substances = str(
-        form.get("substances_or_meds") or form.get("medications") or ""
-    ).strip()
-    uses_mounjaro = str(form.get("uses_mounjaro") or "").lower() in ("true", "1", "sim")
-    mounjaro_dose = str(form.get("mounjaro_dose") or "").strip() or None
-    coach_code = str(form.get("coach_code") or form.get("linked_coach_code") or "").strip().upper() or None
+        pil_images = []
+        for key, value in form.multi_items():
+            if hasattr(value, "read"):
+                try:
+                    data = await value.read()
+                    if data:
+                        pil_images.append(vision_service._prepare_image(data))
+                except Exception as img_exc:
+                    print(f"[WARN] Falha ao preparar imagem do campo '{key}': {img_exc}")
 
-    with Session(engine) as session:
-        if coach_code:
-            st_acc = session.exec(
-                select(UserAccount).where(func.lower(UserAccount.email) == user_key)
-            ).first()
-            if st_acc is None:
-                st_acc = UserAccount(
-                    email=user_key,
-                    password_hash="auto_linked",
-                    full_name=user_name or "Aluno FitAI",
-                    role="student",
-                    linked_coach_code=coach_code,
+        if not pil_images:
+            raise HTTPException(
+                status_code=400,
+                detail="Nenhuma imagem válida foi recebida pelo servidor. Verifique o envio da foto.",
+            )
+
+        user_key = str(form.get("user_email") or form.get("user_id") or "").strip().lower()
+        if not user_key:
+            raise HTTPException(
+                status_code=400,
+                detail="E-mail do usuário obrigatório para salvar a avaliação.",
+            )
+        user_name = str(form.get("user_name") or "").strip()
+
+        raw_weight = form.get("weight_kg")
+        weight_kg = 0.0
+        if raw_weight not in (None, ""):
+            try:
+                weight_kg = float(str(raw_weight).replace(",", "."))
+            except (ValueError, TypeError):
+                weight_kg = 0.0
+
+        raw_height = form.get("height_cm")
+        height_cm = None
+        if raw_height not in (None, ""):
+            try:
+                height_cm = float(str(raw_height).replace(",", "."))
+            except (ValueError, TypeError):
+                height_cm = None
+
+        raw_days = form.get("days_per_week")
+        try:
+            days_per_week = int(raw_days) if raw_days not in (None, "") else 4
+        except (ValueError, TypeError):
+            days_per_week = 4
+
+        goal = str(form.get("goal") or "Hipertrofia e Definição")
+        level = str(form.get("level") or "Intermediário")
+        restrictions = str(form.get("restrictions") or "Nenhuma restrição informada")
+        substances = str(
+            form.get("substances_or_meds") or form.get("medications") or ""
+        ).strip()
+        uses_mounjaro = str(form.get("uses_mounjaro") or "").lower() in ("true", "1", "sim")
+        mounjaro_dose = str(form.get("mounjaro_dose") or "").strip() or None
+        coach_code = str(form.get("coach_code") or form.get("linked_coach_code") or "").strip().upper() or None
+
+        with Session(engine) as session:
+            if coach_code:
+                st_acc = session.exec(
+                    select(UserAccount).where(func.lower(UserAccount.email) == user_key)
+                ).first()
+                if st_acc is None:
+                    st_acc = UserAccount(
+                        email=user_key,
+                        password_hash="auto_linked",
+                        full_name=user_name or "Aluno FitAI",
+                        role="student",
+                        linked_coach_code=coach_code,
+                    )
+                else:
+                    st_acc.linked_coach_code = coach_code
+                session.add(st_acc)
+                session.commit()
+
+            stmt = (
+                select(BodyEvaluation)
+                .where(BodyEvaluation.user_key == user_key)
+                .order_by(BodyEvaluation.created_at.desc())
+                .limit(2)
+            )
+            past_records = list(reversed(session.exec(stmt).all()))
+
+        db_history_text = _format_history_lines(past_records)
+        client_history_text = str(form.get("previous_evaluations") or "").strip()
+        combined_history = db_history_text or client_history_text
+
+        def _run_analysis_with_memory() -> dict:
+            prompt = vision_service._build_body_prompt(
+                angles_count=len(pil_images),
+                weight_kg=weight_kg,
+                height_cm=height_cm,
+                goal=goal,
+                level=level,
+                days_per_week=days_per_week,
+                restrictions=restrictions,
+                uses_mounjaro=uses_mounjaro,
+                mounjaro_dose=mounjaro_dose,
+            )
+            prompt += (
+                "\n\nREGRAS OBRIGATÓRIAS DE COERÊNCIA E CLAREZA:\n"
+                f"- Dores/restrições informadas pelo usuário: {restrictions}\n"
+                f"- Substâncias/medicamentos/suplementos informados: {substances or 'Nenhum adicional'}\n"
+                "- Treinos A, B e C são sempre sessões em dias diferentes, nunca no mesmo dia.\n"
+                "- Todo exercício deve incluir 'coach_note' (técnico) e 'student_explanation' (simples e claro sobre o que vai trabalhar e por que está ali).\n"
+                '- "urgency_alert": {"has_alert": false, "level": "none", "message": ""}\n'
+                '- "v_taper_analysis": "An?lise objetiva em 1 frase curta (m?x 15 palavras) da propor??o ombro x cintura."\n'
+                '- "training_strategy": "Resumo objetivo em 1 frase curta (m?x 15 palavras) da periodiza??o gerada."\n'
+                '- "nutrition_strategy": "Resumo objetivo em 1 frase curta (m?x 15 palavras) da estrat?gia alimentar e macros."\n'
+            )
+            if combined_history:
+                prompt += (
+                    "\nHISTÓRICO REAL DE AVALIAÇÕES ANTERIORES DESTE ALUNO:\n"
+                    f"{combined_history}\n"
+                    '- "comparative_analysis": "Comparação detalhada entre as avaliações passadas e a atual: o que melhorou (peso, BF%, pontos fracos) e o que ainda precisa evoluir."\n'
                 )
             else:
-                st_acc.linked_coach_code = coach_code
-            session.add(st_acc)
-            session.commit()
+                prompt += (
+                    '- "comparative_analysis": "Primeira avaliação oficial salva no histórico do aluno. Servirá de linha de base para medir evolução de peso, BF% e simetria nos próximos 30 dias."\n'
+                )
 
-        stmt = (
-            select(BodyEvaluation)
-            .where(BodyEvaluation.user_key == user_key)
-            .order_by(BodyEvaluation.created_at.desc())
-            .limit(2)
-        )
-        past_records = list(reversed(session.exec(stmt).all()))
-
-    db_history_text = _format_history_lines(past_records)
-    client_history_text = str(form.get("previous_evaluations") or "").strip()
-    combined_history = db_history_text or client_history_text
-
-    def _run_analysis_with_memory() -> dict:
-        prompt = vision_service._build_body_prompt(
-            angles_count=len(pil_images),
-            weight_kg=weight_kg,
-            height_cm=height_cm,
-            goal=goal,
-            level=level,
-            days_per_week=days_per_week,
-            restrictions=restrictions,
-            uses_mounjaro=uses_mounjaro,
-            mounjaro_dose=mounjaro_dose,
-        )
-        prompt += (
-            "\n\nREGRAS OBRIGATÓRIAS DE COERÊNCIA E CLAREZA:\n"
-            f"- Dores/restrições informadas pelo usuário: {restrictions}\n"
-            f"- Substâncias/medicamentos/suplementos informados: {substances or 'Nenhum adicional'}\n"
-            "- Treinos A, B e C são sempre sessões em dias diferentes, nunca no mesmo dia.\n"
-            "- Todo exercício deve incluir 'coach_note' (técnico) e 'student_explanation' (simples e claro sobre o que vai trabalhar e por que está ali).\n"
-            '- "urgency_alert": {"has_alert": false, "level": "none", "message": ""}\n'
-            '- "v_taper_analysis": "An?lise objetiva em 1 frase curta (m?x 15 palavras) da propor??o ombro x cintura."\n'
-            '- "training_strategy": "Resumo objetivo em 1 frase curta (m?x 15 palavras) da periodiza??o gerada."\n'
-            '- "nutrition_strategy": "Resumo objetivo em 1 frase curta (m?x 15 palavras) da estrat?gia alimentar e macros."\n'
-        )
-        if combined_history:
-            prompt += (
-                "\nHISTÓRICO REAL DE AVALIAÇÕES ANTERIORES DESTE ALUNO:\n"
-                f"{combined_history}\n"
-                '- "comparative_analysis": "Comparação detalhada entre as avaliações passadas e a atual: o que melhorou (peso, BF%, pontos fracos) e o que ainda precisa evoluir."\n'
+            raw_json = vision_service._execute_multimodal_with_fresh_clients(
+                images=pil_images,
+                prompt=prompt,
             )
-        else:
-            prompt += (
-                '- "comparative_analysis": "Primeira avaliação oficial salva no histórico do aluno. Servirá de linha de base para medir evolução de peso, BF% e simetria nos próximos 30 dias."\n'
+            saved_rec = _extract_and_save_evaluation(
+                user_key=user_key,
+                user_name=user_name,
+                weight_kg=weight_kg,
+                height_cm=height_cm,
+                goal=goal,
+                level=level,
+                days_per_week=days_per_week,
+                raw_json_text=raw_json,
             )
+            return {
+                "analysis_text": raw_json,
+                "analysis_markdown": raw_json,
+                "evaluation_id": saved_rec.id,
+                "history_count": len(past_records) + 1,
+            }
 
-        raw_json = vision_service._execute_multimodal_with_fresh_clients(
-            images=pil_images,
-            prompt=prompt,
-        )
-        saved_rec = _extract_and_save_evaluation(
-            user_key=user_key,
-            user_name=user_name,
-            weight_kg=weight_kg,
-            height_cm=height_cm,
-            goal=goal,
-            level=level,
-            days_per_week=days_per_week,
-            raw_json_text=raw_json,
-        )
-        return {
-            "analysis_text": raw_json,
-            "analysis_markdown": raw_json,
-            "evaluation_id": saved_rec.id,
-            "history_count": len(past_records) + 1,
-        }
-
-    try:
-        return await asyncio.to_thread(_run_analysis_with_memory)
+        try:
+            return await asyncio.to_thread(_run_analysis_with_memory)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        tb = traceback.format_exc()
+        print(f"[ERROR analyze_body_360]\n{tb}")
+        raise HTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc} | {tb[-600:]}") from exc
 
 
 @app.post("/generate-workout")
